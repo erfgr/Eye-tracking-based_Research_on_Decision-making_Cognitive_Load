@@ -1,0 +1,209 @@
+---
+title: "Analysing Pupillometry Data"
+output: html_notebook
+---
+
+This notebook contains instructions on analysing the data from Experiment 1. There are THREE sets of data that you will work with (two provided to you and one that you will synthesise from these). You ONLY need to process data for the Participant in your experiment.
+
+One set of data (and its processing will be performed using Excel). These data are provided in the form of a csv file for each participant. I assume that you are familiar with using Excel and with using Formulas in this for data processing. The instructions in this notebook should be sufficient to remind you what to do.
+
+One set of data will be from the Tobii eyetracker. This workbook contains the complete pipeline to process data recorded from Tobii Pro Fusion at 120Hz. This would give sample time of 8.33ms (1000 / 120 = 8.33). So, we can assume that each sample is 8.33ms in duration (and 120 rows equates to 1 second of data).
+
+A: Create your Analysis file Here we set up the Analysis file and load the gamelog data into it. In section B, we load the Tobii data into this file.
+
+A.1: Load game log and copy into analysis file. This is .csv file for each participant. It contains the moves that were logged in the game. I suggest that the gamelog data is pasted from cell U3 in the analysis file.
+
+A.2: Edit the game log to allow alignment with the Tobii file.
+
+This involves the following steps: A2.1: convert log time to Reaction Time. In the game log, time is a combination of date plus time. In Excel, you need to (i.) select only the time. To do this, insert a new column in V. You can use the formula "=RIGHT(U3, 15)". Apply this to the whole column. Format the cells in column V using 'Format cells \> Custom \> mm:ss:0' (this allows milliseconds to be shown). (ii.) delete the columns containing coordinate numbers, we are just going to use letters to reference the cells. This should give you agent0 (human player) location in column AB. (iii.) calculate the captures of stags and hares. I have included formulae to do this for you in the Analysis file.
+
+B: TOBII FILE ANALYSIS
+
+We convert the Tobii file to csv. Tobii produces a tab-separated value (TSV) file. Open this with Excel and save it as csv. You need to remove the AoI text (i.e., 'AOI hit [Screen Recording Recording1 -' and ']') to only leave the letters. Edit the column title 'pupil diameter filtered' to diameter. Remove the space in the title of all columns (so these can be read by R as single words). The next step is to split the csv file by participant and save these as individual files, one for static and one for dynamic. Then we further split the participants' files by decision. In the column headed 'Event' search and replace all instances of 'Eye tracker Calibration start' with 'Calib1' and all instances of 'Eye tracker Calibration end' with 'Calib2'.
+
+To run the code in this notebook, you just need to click the green arrow on the right of each code snippet. The first ones only need to be done once.
+
+B1.1: Load CSV and libraries
+
+```{r}
+# this calls the libraries you need to run this notebook.  If you don't have these libraries installed on your computer, look at the notes in the LectureOne notebook to see how to do this.
+
+library(dplyr)
+library(stringr)
+library(tidyr)
+```
+
+```{r}
+ExptOneData<-read.csv("EMS_Expt_One Data export.csv", check.names = F)#this reads in the full data file. Make sure you have saved it as a csv file once you have edited it correctly (see above).  You only need to do this once.
+```
+
+B1.2: Split file by Participant Number
+
+```{r}
+# this code snippet splits the full data file into separate ones for each participant.  You only need to use the file for your participant.
+
+ for(i in unique(ExptOneData$Participantname)) {
+    ID2 <- subset(ExptOneData, Participantname == i)
+    write.csv(ID2, file = paste0("",i,".csv"))
+    }
+```
+
+This produces a file for each participant.
+
+```{r}
+L = list.files(".",".csv") #this produces a list of the files on your desktop that have a csv extension.  Some of these would have been produced by the previous code snippet.
+
+L
+
+```
+
+B1.3: Prepare file for Analysis We are only interested in some of the columns and don't need the others for our analysis. I am assuming that we want: Event, Eventvalue, diameter, and only those AoIs that relate to the participant in our study.
+
+```{r}
+
+Dyn<-read.csv("Participant9.csv", check.names = F) #this reads each file individually.  Replace Participant1 with the one you will use for your analysis.
+
+Dynn<-Dyn %>% select(starts_with("9")) # because we have AoI labelled by participant and by letter, I am only taking the AoIs that have a 1 in their name.  Replace the number with that of the participant you are working with.
+
+DYN<-data.frame(Dyn$Event, Dyn$Eventvalue, Dyn$diameter, Dynn) # this creates the data frame we want. But it also annoyingly adds (because this is a default setting in R) an X in front of each AoI name.
+
+names(DYN)<-str_sub(names(DYN),2) # remove the X from the AoI column names
+
+str(DYN) #check DYN format and content
+
+```
+
+B1.4: Find 'Calibration data' and calculate the average to use as Baseline.
+
+```{r}
+
+Baseline = DYN %>% filter(DYN$yn.Event== "Calib1" & DYN$yn.Event=="Calib2") %>% summarise(avg = mean(DYN$yn.diameter, na.rm=T)) #in your participant's data file, this takes all the values of diameter between the start and end of calibration and calculates the average.  The assumption is that the calibration involves moving the eye around the screen but does not involve targets that are used in the experiment.
+
+Baseline
+
+```
+
+B1.4: Remove NA rows O The file produced from 1.3 contains a lot of blank (NA) cells in the AoI columns (because these are where the calibration happens or where the text screens appear). So we want to remove these prior to saving the file.
+
+```{r}
+
+DYNn<-DYN %>% drop_na("yn.Event") # this removes any row where there is NA in the 1A column. I assume that NA for this AoI would be the same for any of the others.  Doing this means we keep values in the other columns (I tried using na.omit and this removed all the entries in the Event and EventValue columns, so wasn't helpful).  Obviously, you replace the number with your participant's number...
+
+str(DYNn) # this is just to check that the data structure of the new file is correct
+
+tk<-table(DYN$yn.Event, DYN$yn.Eventvalue) # count how many keypresses for this participant. We are only interested in events with yn.Event is keyboard.
+
+tk
+
+totalkeys<-sum(tk [4,])
+
+totalkeys
+
+```
+
+Make a note of the number of events for up, down, right, left, space in your Experiment spreadsheet. Also, note the total of these keyboard events because that will be the number of times you need to increment 'k' in the next section.
+
+B2: PROCESS 'DYNAMIC' FILES In this step, I split the 'dynamic' file into separate files on the basis of decisions. We haven't (in the current software) got a way of indicating a choice. A good idea would be to have the person press a key to signal choice - perhaps 'c' for capture - but this would require the code to be rewritten.
+
+```{r}
+output_df <- data.frame (
+  A = NULL,
+  B = NULL,
+  C = NULL,
+  pupil_dia = NULL,
+  baseline = NULL,
+  perc_change = NULL,
+  keycount = NULL,
+  keyboard_event = NULL,
+  aoi = NULL
+)
+
+print(output_df)
+```
+
+The first time you run this command, a will be 'k1'. Once you have saved the Output (at the end of the notebook), change this to k2 and repeat the steps. Keep doing this until there are no more keyboard events. If any section turns red (rather than green) this means that the step cannot be completed. Don't panic. Simply increment the value of k and carry on. There might be some instances when two or more values of k produce a red output. This is OK and not a problem with the code or the data.
+
+Split by keyboard events.
+
+```{r}
+DYNn$key <- paste0('k', with(rle(DYNn$yn.Event  == "KeyboardEvent"), 
+                       rep(cumsum(values), lengths)))
+
+a = "k10"
+
+k<-subset(DYNn, DYNn$key == a)
+
+k
+
+
+```
+
+From this, you will see that, following the keyboard event, all of the cells have been selected. But we know that only a few of these were fixated (i.e., looked at by the participant). So we remove cells that we not fixated.
+
+```{r}
+
+x1<-k[ , grepl("9.", names(k))] #make sure you change the number inside the " " to match your participant
+
+x2<-(which(apply(x1,2, mean) >0))
+
+k2<-data.frame(k$yn.diameter, x1)
+
+k3<-k2[-as.numeric(-which(apply(k2,2, mean)>0))]
+
+k4<-data.frame(a, k2$k.yn.diameter, k3)
+
+names(k4)<-str_sub(names(k4),2)
+
+k4
+
+```
+
+Here, the number of cells to consider have been reduced.
+
+```{r}
+for (j in 2:ncol(k4)) {
+  
+     kc1<-rle(k4[[j]])
+     
+Framej<-data.frame(k4$'2.k.yn.diameter', k4[[j]])
+
+k4j <- Framej %>% mutate(group = rep(1:length(kc1$lengths), kc1$lengths))# organise the data frame
+
+resultj <- k4j %>% group_by(group) %>% summarize(across(2,mean, na.rm=T), across(1,mean,na.rm=T))#This uses a function from dplyr that allows me to summarise two columns independently.  The plan is to use the timestamp to cross-check the game logs.
+
+newaj <- resultj %>% mutate(Baseline)
+
+newaj$change<-((newaj$'k4..2.k.yn.diameter.' - newaj$avg)/newaj$avg)*100
+
+newaj$dir<-(k$'yn.Eventvalue'[1])
+
+newaj$key<-a
+
+summaryj<-data.frame(newaj[2,])
+
+summaryj<-na.omit(summaryj)
+
+summaryj$names<-rbind(colnames(k4)[j])
+
+summaryK<-do.call(cbind, summaryj)
+output_df <- rbind(output_df, summaryK)
+
+write.table(summaryK, sep=',', col.names = F)
+
+}
+
+```
+
+Run the next script to save these results to the total output table.
+
+```{r}
+output_df
+```
+
+Now go back to the command that defines the value of k and increment this by 1. I find that, if I have not typed in any of the cells and only clicked the green arrows in each code snippet, then I can hit backspace and this will take me back to the snippet that defines k. Then I just enter the next value for k (i.e., add 1 to the previous value of k).
+
+ONLY USE THE LAST CODE SNIPPET WHEN THE OUTPUT TABLE CONTAINS EVERY ONE OF THE KEYBOARD EVENTS. THIS WILL SAVE THE OUTPUT FROM THE ANALYSIS TO A CSV FILE THAT YOU CAN OPEN IN EXCEL.
+
+```{r}
+write.csv(output_df, file = paste0("summaryParticipant.csv"))
+```
